@@ -4,48 +4,53 @@ import io
 import threading
 import time
 from kivy.app import App
-from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
+from kivy.uix.label import Label
 from kivy.core.image import Image as CoreImage
 from kivy.clock import Clock
 from kivy.core.window import Window
 
 # === SÍŤOVÉ NASTAVENÍ DRONU ===
-IP_DRONU = "192.168.0.101"  # Ujisti se, že sedí IP adresa tvého dronu!
+IP_DRONU = "192.168.0.100"
 PORT_UDP = 5005
 URL_VIDEO = f"http://{IP_DRONU}:8080/stream.mjpg"
 
-class DronKokpitLayout(BoxLayout):
+class DronKokpitLayout(FloatLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.orientation = 'vertical'
         
-        self.video_obraz = Image(allow_stretch=True, keep_ratio=True)
+        self.video_obraz = Image(allow_stretch=True, keep_ratio=True, size_hint=(1, 1))
         self.add_widget(self.video_obraz)
+        
+        # Diagnostický popisek v pravém horním rohu pro kontrolu tlačítek/os
+        self.debug_label = Label(
+            text="Ovladač připraven",
+            size_hint=(None, None),
+            size=(320, 40),
+            pos_hint={'right': 0.98, 'top': 0.98},
+            color=(1, 1, 0, 0.85),
+            font_size='14sp'
+        )
+        self.add_widget(self.debug_label)
         
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.posledni_jpeg = None
         self.bezi = True
         
-        # Výchozí hodnoty pro ovládání
         self.jizda = 0.0
         self.zataceni = 0.0
         self.vertikal = 0.0
         self.povel_kamera = 0
         self.povel_reset = 0
         self.povel_prepnuti = 0
-        self.povel_led = 0
         self.btn_plus = False
         self.btn_minus = False
 
-        # Spuštění čtení MJPEG streamu na pozadí
         threading.Thread(target=self.vlakno_videa, daemon=True).start()
-        
-        # Časovače pro vykreslování obrazu (30 FPS) a odesílání povelů (25 Hz)
-        Clock.schedule_interval(self.aktualizuj_obrazovku, 1.0 / 30.0)
+        Clock.schedule_interval(self.aktualizuj_obrazovku, 1.0 / 35.0)
         Clock.schedule_interval(self.odesli_povely_dronu, 0.04)
 
-        # Nativní zachycení gamepadu a tlačítek přímo v Kivy (bez Pygame)
         Window.bind(on_keyboard=self.stisk_klavesy)
         Window.bind(on_joy_axis=self.pohyb_osy)
         Window.bind(on_joy_button_down=self.tlacitko_dolu)
@@ -57,57 +62,64 @@ class DronKokpitLayout(BoxLayout):
                 stream = urllib.request.urlopen(URL_VIDEO, timeout=5)
                 bajt_data = b''
                 while self.bezi:
-                    bajt_data += stream.read(4096)
-                    start = bajt_data.find(b'\xff\xd8')
-                    konec = bajt_data.find(b'\xff\xd9')
-                    if start != -1 and konec != -1:
-                        jpg = bajt_data[start:konec+2]
-                        bajt_data = bajt_data[konec+2:]
-                        self.posledni_jpeg = jpg
+                    kus = stream.read(8192)
+                    if not kus:
+                        break
+                    bajt_data += kus
+                    # Najdeme vždy POSLEDNÍ kompletní snímek, aby nevznikalo zpoždění!
+                    konec = bajt_data.rfind(b'\xff\xd9')
+                    if konec != -1:
+                        start = bajt_data.rfind(b'\xff\xd8', 0, konec)
+                        if start != -1:
+                            self.posledni_jpeg = bajt_data[start:konec+2]
+                            bajt_data = bajt_data[konec+2:]
             except:
-                time.sleep(1.0)
+                time.sleep(0.5)
 
     def aktualizuj_obrazovku(self, dt):
         if self.posledni_jpeg:
             data = io.BytesIO(self.posledni_jpeg)
             self.posledni_jpeg = None
-            im = CoreImage(data, ext="jpg")
-            self.video_obraz.texture = im.texture
+            try:
+                im = CoreImage(data, ext="jpg")
+                self.video_obraz.texture = im.texture
+            except:
+                pass
 
-    # --- OCHRANA PROTI ZAVŘENÍ APLIKACE TLAČÍTKEM B / ZPĚT ---
     def stisk_klavesy(self, window, key, *args):
-        if key == 27:  # Systémové tlačítko Zpět (tlačítko B na ovladači)
+        if key == 27:  # Tlačítko Zpět / B
             return True
         return False
 
-    # --- NATIVNÍ ČTENÍ PÁČEK GAMEPADU V ANDROIDU ---
     def pohyb_osy(self, window, stickid, axisid, value):
         hodnota = round(value / 32768.0, 2)
-        if abs(hodnota) < 0.12:
+        if abs(hodnota) < 0.14:
             hodnota = 0.0
             
-        if axisid == 1:      # Levá páčka dopředu/dozadu
+        self.debug_label.text = f"Osa {axisid}: {hodnota}"
+            
+        if axisid == 1:        # Levá páčka dopředu/dozadu
             self.jizda = -hodnota
-        elif axisid == 0:    # Levá páčka doleva/doprava
+        elif axisid == 0:      # Levá páčka doleva/doprava
             self.zataceni = hodnota
-        elif axisid == 3 or axisid == 4:  # Pravá páčka nahoru/dolů (Android podle modelu)
+        elif axisid == 3:      # Pravá páčka nahoru/dolů na Androidu
             self.vertikal = -hodnota
-        elif axisid == 2 or axisid == 5:  # Levá spoušť L2 (ubírání jasu LED)
-            self.btn_minus = hodnota > 0.3
+        elif axisid == 4:      # Levá spodní spoušť L2 na Androidu (ubírání LED)
+            self.btn_minus = hodnota > 0.2
 
-    # --- NATIVNÍ ČTENÍ TLAČÍTEK GAMEPADU V ANDROIDU ---
     def tlacitko_dolu(self, window, stickid, buttonid):
-        if buttonid == 0:    # Tlačítko A (Kamera dolů)
+        self.debug_label.text = f"Tlačítko {buttonid}: DOLŮ"
+        if buttonid == 0:      # A - Kamera dolů
             self.povel_kamera = -1
-        elif buttonid == 3:  # Tlačítko Y (Kamera nahoru)
+        elif buttonid == 3:    # Y - Kamera nahoru
             self.povel_kamera = 1
-        elif buttonid == 1:  # Tlačítko B (Reset horizontu)
+        elif buttonid == 1:    # B - Reset horizontu
             self.povel_reset = 1
-        elif buttonid == 2:  # Tlačítko X (Přepnutí režimu)
+        elif buttonid == 2:    # X - Režimy
             self.povel_prepnuti = 1
-        elif buttonid == 4:  # Horní L1 (Přidání jasu LED)
+        elif buttonid in (4, 6, 9):  # Horní levé tlačítko L1 (Android podle typu)
             self.btn_plus = True
-        elif buttonid == 6:  # Spodní L2 (pokud se hlásí jako tlačítko)
+        elif buttonid in (7, 10):    # Spodní levé tlačítko L2 (pokud se hlásí jako tlačítko)
             self.btn_minus = True
 
     def tlacitko_nahoru(self, window, stickid, buttonid):
@@ -117,9 +129,9 @@ class DronKokpitLayout(BoxLayout):
             self.povel_reset = 0
         elif buttonid == 2:
             self.povel_prepnuti = 0
-        elif buttonid == 4:
+        elif buttonid in (4, 6, 9):
             self.btn_plus = False
-        elif buttonid == 6:
+        elif buttonid in (7, 10):
             self.btn_minus = False
 
     def odesli_povely_dronu(self, dt):
