@@ -12,7 +12,7 @@ from kivy.clock import Clock
 from kivy.core.window import Window
 
 # === SÍŤOVÉ NASTAVENÍ DRONU ===
-IP_DRONU = "192.168.0.100"
+IP_DRONU = "192.168.0.101"
 PORT_UDP = 5005
 URL_VIDEO = f"http://{IP_DRONU}:8080/stream.mjpg"
 
