@@ -10,7 +10,6 @@ from kivy.core.image import Image as CoreImage
 from kivy.clock import Clock
 from kivy.core.window import Window
 
-# === SÍŤOVÉ NASTAVENÍ DRONU ===
 IP_DRONU = "192.168.0.100"
 PORT_UDP = 5005
 URL_VIDEO = f"http://{IP_DRONU}:8080/stream.mjpg"
@@ -18,7 +17,6 @@ URL_VIDEO = f"http://{IP_DRONU}:8080/stream.mjpg"
 class DronKokpitLayout(FloatLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        
         self.video_obraz = Image(allow_stretch=True, keep_ratio=True, size_hint=(1, 1))
         self.add_widget(self.video_obraz)
         
@@ -36,7 +34,7 @@ class DronKokpitLayout(FloatLayout):
         self.btn_minus = False
 
         threading.Thread(target=self.vlakno_videa, daemon=True).start()
-        Clock.schedule_interval(self.aktualizuj_obrazovku, 1.0 / 35.0)
+        Clock.schedule_interval(self.aktualizuj_obrazovku, 1.0 / 30.0)
         Clock.schedule_interval(self.odesli_povely_dronu, 0.04)
 
         Window.bind(on_keyboard=self.stisk_klavesy)
@@ -48,22 +46,22 @@ class DronKokpitLayout(FloatLayout):
         while self.bezi:
             try:
                 stream = urllib.request.urlopen(URL_VIDEO, timeout=5)
-                buffer = bytearray()
+                bajt_data = b''
                 while self.bezi:
-                    kus = stream.read(16384)
+                    kus = stream.read(8192)
                     if not kus:
                         break
-                    buffer.extend(kus)
-                    konec = buffer.rfind(b'\xff\xd9')
+                    bajt_data += kus
+                    konec = bajt_data.rfind(b'\xff\xd9')
                     if konec != -1:
-                        start = buffer.rfind(b'\xff\xd8', 0, konec)
+                        start = bajt_data.rfind(b'\xff\xd8', 0, konec)
                         if start != -1:
-                            self.posledni_jpeg = bytes(buffer[start:konec+2])
-                            del buffer[:konec+2]
-                    if len(buffer) > 200000:
-                        buffer.clear()
+                            self.posledni_jpeg = bajt_data[start:konec+2]
+                            bajt_data = bajt_data[konec+2:]
+                    if len(bajt_data) > 200000:
+                        bajt_data = b''
             except:
-                time.sleep(0.3)
+                time.sleep(0.5)
 
     def aktualizuj_obrazovku(self, dt):
         if self.posledni_jpeg:
@@ -84,7 +82,6 @@ class DronKokpitLayout(FloatLayout):
         hodnota = round(value / 32768.0, 2)
         if abs(hodnota) < 0.14:
             hodnota = 0.0
-            
         if axisid == 1:
             self.jizda = -hodnota
         elif axisid == 0:
