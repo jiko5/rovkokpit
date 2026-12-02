@@ -60,21 +60,23 @@ class DronKokpitLayout(FloatLayout):
         while self.bezi:
             try:
                 stream = urllib.request.urlopen(URL_VIDEO, timeout=5)
-                bajt_data = b''
+                buffer = bytearray()
                 while self.bezi:
-                    kus = stream.read(8192)
+                    kus = stream.read(16384)
                     if not kus:
                         break
-                    bajt_data += kus
-                    # Najdeme vždy POSLEDNÍ kompletní snímek, aby nevznikalo zpoždění!
-                    konec = bajt_data.rfind(b'\xff\xd9')
+                    buffer.extend(kus)
+                    konec = buffer.rfind(b'\xff\xd9')
                     if konec != -1:
-                        start = bajt_data.rfind(b'\xff\xd8', 0, konec)
+                        start = buffer.rfind(b'\xff\xd8', 0, konec)
                         if start != -1:
-                            self.posledni_jpeg = bajt_data[start:konec+2]
-                            bajt_data = bajt_data[konec+2:]
+                            self.posledni_jpeg = bytes(buffer[start:konec+2])
+                            del buffer[:konec+2]
+                    if len(buffer) > 200000:
+                        buffer.clear()
             except:
-                time.sleep(0.5)
+                time.sleep(0.3)
+
 
     def aktualizuj_obrazovku(self, dt):
         if self.posledni_jpeg:
@@ -139,8 +141,12 @@ class DronKokpitLayout(FloatLayout):
         data_string = f"{self.jizda},{self.zataceni},{self.vertikal},{self.povel_kamera},{self.povel_reset},{self.povel_prepnuti},{povel_led}"
         try:
             self.sock.sendto(data_string.encode('utf-8'), (IP_DRONU, PORT_UDP))
+            # Ihned po odeslání jednorázového impulzu ho vynulujeme, aby neproblikával!
+            if self.povel_prepnuti == 1:
+                self.povel_prepnuti = 0
         except:
             pass
+
 
 class DronApp(App):
     def build(self):
