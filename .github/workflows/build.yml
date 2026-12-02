@@ -48,6 +48,7 @@ jobs:
           echo "android.ndk = 25b" >> buildozer.spec
           echo "android.archs = arm64-v8a" >> buildozer.spec
           echo "android.accept_sdk_license = True" >> buildozer.spec
+          echo "android.uses_cleartext_traffic = True" >> buildozer.spec
           echo "[buildozer]" >> buildozer.spec
           echo "log_level = 2" >> buildozer.spec
           echo "warn_on_root = 0" >> buildozer.spec
