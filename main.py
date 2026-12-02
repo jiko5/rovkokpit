@@ -6,13 +6,12 @@ import time
 from kivy.app import App
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.image import Image
-from kivy.uix.label import Label
 from kivy.core.image import Image as CoreImage
 from kivy.clock import Clock
 from kivy.core.window import Window
 
 # === SÍŤOVÉ NASTAVENÍ DRONU ===
-IP_DRONU = "192.168.0.101"
+IP_DRONU = "192.168.0.100"
 PORT_UDP = 5005
 URL_VIDEO = f"http://{IP_DRONU}:8080/stream.mjpg"
 
@@ -22,17 +21,6 @@ class DronKokpitLayout(FloatLayout):
         
         self.video_obraz = Image(allow_stretch=True, keep_ratio=True, size_hint=(1, 1))
         self.add_widget(self.video_obraz)
-        
-        # Diagnostický popisek v pravém horním rohu pro kontrolu tlačítek/os
-        self.debug_label = Label(
-            text="Ovladač připraven",
-            size_hint=(None, None),
-            size=(320, 40),
-            pos_hint={'right': 0.98, 'top': 0.98},
-            color=(1, 1, 0, 0.85),
-            font_size='14sp'
-        )
-        self.add_widget(self.debug_label)
         
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.posledni_jpeg = None
@@ -77,7 +65,6 @@ class DronKokpitLayout(FloatLayout):
             except:
                 time.sleep(0.3)
 
-
     def aktualizuj_obrazovku(self, dt):
         if self.posledni_jpeg:
             data = io.BytesIO(self.posledni_jpeg)
@@ -89,7 +76,7 @@ class DronKokpitLayout(FloatLayout):
                 pass
 
     def stisk_klavesy(self, window, key, *args):
-        if key == 27:  # Tlačítko Zpět / B
+        if key == 27:
             return True
         return False
 
@@ -98,30 +85,27 @@ class DronKokpitLayout(FloatLayout):
         if abs(hodnota) < 0.14:
             hodnota = 0.0
             
-        self.debug_label.text = f"Osa {axisid}: {hodnota}"
-            
-        if axisid == 1:        # Levá páčka dopředu/dozadu
+        if axisid == 1:
             self.jizda = -hodnota
-        elif axisid == 0:      # Levá páčka doleva/doprava
+        elif axisid == 0:
             self.zataceni = hodnota
-        elif axisid == 3:      # Pravá páčka nahoru/dolů na Androidu
+        elif axisid == 3:
             self.vertikal = -hodnota
-        elif axisid == 4:      # Levá spodní spoušť L2 na Androidu (ubírání LED)
+        elif axisid == 4:
             self.btn_minus = hodnota > 0.2
 
     def tlacitko_dolu(self, window, stickid, buttonid):
-        self.debug_label.text = f"Tlačítko {buttonid}: DOLŮ"
-        if buttonid == 0:      # A - Kamera dolů
+        if buttonid == 0:
             self.povel_kamera = -1
-        elif buttonid == 3:    # Y - Kamera nahoru
+        elif buttonid == 3:
             self.povel_kamera = 1
-        elif buttonid == 1:    # B - Reset horizontu
+        elif buttonid == 1:
             self.povel_reset = 1
-        elif buttonid == 2:    # X - Režimy
+        elif buttonid == 2:
             self.povel_prepnuti = 1
-        elif buttonid in (4, 6, 9):  # Horní levé tlačítko L1 (Android podle typu)
+        elif buttonid in (4, 6, 9):
             self.btn_plus = True
-        elif buttonid in (7, 10):    # Spodní levé tlačítko L2 (pokud se hlásí jako tlačítko)
+        elif buttonid in (7, 10):
             self.btn_minus = True
 
     def tlacitko_nahoru(self, window, stickid, buttonid):
@@ -141,12 +125,10 @@ class DronKokpitLayout(FloatLayout):
         data_string = f"{self.jizda},{self.zataceni},{self.vertikal},{self.povel_kamera},{self.povel_reset},{self.povel_prepnuti},{povel_led}"
         try:
             self.sock.sendto(data_string.encode('utf-8'), (IP_DRONU, PORT_UDP))
-            # Ihned po odeslání jednorázového impulzu ho vynulujeme, aby neproblikával!
             if self.povel_prepnuti == 1:
                 self.povel_prepnuti = 0
         except:
             pass
-
 
 class DronApp(App):
     def build(self):
