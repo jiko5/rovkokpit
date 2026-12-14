@@ -1,28 +1,63 @@
 import socket
 import urllib.request
 import io
+import os
+import json
 import threading
 import time
 from kivy.app import App
 from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.image import Image
+from kivy.uix.textinput import TextInput
+from kivy.uix.button import Button
 from kivy.core.image import Image as CoreImage
 from kivy.clock import Clock
 from kivy.core.window import Window
 
-IP_DRONU = "192.168.0.150"
 PORT_UDP = 5005
-URL_VIDEO = f"http://{IP_DRONU}:8080/stream.mjpg"
 
 class DronKokpitLayout(FloatLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self.config_soubor = os.path.join(App.get_running_app().user_data_dir, "ip_config.json")
+        self.ip_dronu = self.nacti_ip()
+        self.url_video = f"http://{self.ip_dronu}:8080/stream.mjpg"
+        
         self.video_obraz = Image(allow_stretch=True, keep_ratio=True, size_hint=(1, 1))
         self.add_widget(self.video_obraz)
+        
+        # Kompaktní panel v pravém horním rohu pro změnu IP adresy bez překompilování APK
+        panel_ip = BoxLayout(
+            orientation='horizontal',
+            size_hint=(None, None),
+            size=(260, 38),
+            pos_hint={'right': 0.99, 'top': 0.99},
+            spacing=5
+        )
+        self.ip_input = TextInput(
+            text=self.ip_dronu,
+            multiline=False,
+            font_size='15sp',
+            background_color=(0.15, 0.15, 0.15, 0.75),
+            foreground_color=(1, 1, 1, 1),
+            cursor_color=(1, 1, 1, 1)
+        )
+        btn_ulozit = Button(
+            text="ULOŽIT IP",
+            size_hint_x=0.45,
+            font_size='13sp',
+            background_color=(0.1, 0.5, 0.8, 0.85)
+        )
+        btn_ulozit.bind(on_press=self.uloz_a_prepoj_ip)
+        panel_ip.add_widget(self.ip_input)
+        panel_ip.add_widget(btn_ulozit)
+        self.add_widget(panel_ip)
         
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.posledni_jpeg = None
         self.bezi = True
+        self.restart_videa = False
         
         self.jizda = 0.0
         self.zataceni = 0.0
@@ -34,7 +69,7 @@ class DronKokpitLayout(FloatLayout):
         self.btn_minus = False
 
         threading.Thread(target=self.vlakno_videa, daemon=True).start()
-        Clock.schedule_interval(self.aktualizuj_obrazovku, 1.0 / 30.0)
+        Clock.schedule_interval(self.aktualizuj_obrazovku, 1.0 / 35.0)
         Clock.schedule_interval(self.odesli_povely_dronu, 0.04)
 
         Window.bind(on_keyboard=self.stisk_klavesy)
@@ -42,12 +77,35 @@ class DronKokpitLayout(FloatLayout):
         Window.bind(on_joy_button_down=self.tlacitko_dolu)
         Window.bind(on_joy_button_up=self.tlacitko_nahoru)
 
+    def nacti_ip(self):
+        try:
+            if os.path.exists(self.config_soubor):
+                with open(self.config_soubor, "r") as f:
+                    return json.load(f).get("ip", "192.168.0.150")
+        except:
+            pass
+        return "192.168.0.150"
+
+    def uloz_a_prepoj_ip(self, instance):
+        nova_ip = self.ip_input.text.strip()
+        if nova_ip:
+            self.ip_dronu = nova_ip
+            self.url_video = f"http://{self.ip_dronu}:8080/stream.mjpg"
+            self.restart_videa = True
+            self.ip_input.focus = False
+            try:
+                with open(self.config_soubor, "w") as f:
+                    json.dump({"ip": self.ip_dronu}, f)
+            except:
+                pass
+
     def vlakno_videa(self):
         while self.bezi:
             try:
-                stream = urllib.request.urlopen(URL_VIDEO, timeout=5)
+                self.restart_videa = False
+                stream = urllib.request.urlopen(self.url_video, timeout=4)
                 bajt_data = b''
-                while self.bezi:
+                while self.bezi and not self.restart_videa:
                     kus = stream.read(8192)
                     if not kus:
                         break
@@ -74,7 +132,7 @@ class DronKokpitLayout(FloatLayout):
                 pass
 
     def stisk_klavesy(self, window, key, *args):
-        if key == 27:
+        if key == 27 and not self.ip_input.focus:
             return True
         return False
 
@@ -121,7 +179,7 @@ class DronKokpitLayout(FloatLayout):
         povel_led = 1 if self.btn_plus else (-1 if self.btn_minus else 0)
         data_string = f"{self.jizda},{self.zataceni},{self.vertikal},{self.povel_kamera},{self.povel_reset},{self.povel_prepnuti},{povel_led}"
         try:
-            self.sock.sendto(data_string.encode('utf-8'), (IP_DRONU, PORT_UDP))
+            self.sock.sendto(data_string.encode('utf-8'), (self.ip_dronu, PORT_UDP))
             if self.povel_prepnuti == 1:
                 self.povel_prepnuti = 0
         except:
