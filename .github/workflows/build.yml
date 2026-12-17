@@ -42,14 +42,13 @@ jobs:
           echo "requirements = python3==3.10.13,hostpython3==3.10.13,kivy==2.2.1" >> buildozer.spec
           echo "orientation = landscape" >> buildozer.spec
           echo "fullscreen = 1" >> buildozer.spec
-          echo "android.permissions = INTERNET,ACCESS_NETWORK_STATE,WAKE_LOCK" >> buildozer.spec
+          echo "android.permissions = INTERNET,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE" >> buildozer.spec
           echo "android.api = 33" >> buildozer.spec
           echo "android.minapi = 24" >> buildozer.spec
           echo "android.ndk = 25b" >> buildozer.spec
           echo "android.archs = arm64-v8a" >> buildozer.spec
           echo "android.accept_sdk_license = True" >> buildozer.spec
           echo "android.uses_cleartext_traffic = True" >> buildozer.spec
-          echo "android.permissions = INTERNET,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE" >> buildozer.spec 
           echo "[buildozer]" >> buildozer.spec
           echo "log_level = 2" >> buildozer.spec
           echo "warn_on_root = 0" >> buildozer.spec
