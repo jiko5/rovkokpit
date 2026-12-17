@@ -3,19 +3,80 @@ import urllib.request
 import io
 import os
 import json
+import struct
 import threading
 import time
+from datetime import datetime
 from kivy.app import App
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.image import Image
 from kivy.uix.textinput import TextInput
 from kivy.uix.button import Button
+from kivy.uix.label import Label
 from kivy.core.image import Image as CoreImage
 from kivy.clock import Clock
 from kivy.core.window import Window
 
 PORT_UDP = 5005
+
+class JednoduchyMjpegAvi:
+    """Lehký zapisovač MJPEG videa bez potřeby externích knihoven na Androidu."""
+    def __init__(self, cesta_souboru, sirka=800, vyska=600, fps=20):
+        self.f = open(cesta_souboru, "wb")
+        self.sirka = sirka
+        self.vyska = vyska
+        self.fps = fps
+        self.pocet_snimku = 0
+        self.indexy = []
+        self._zapis_hlavicku()
+
+    def _zapis_hlavicku(self):
+        # Rezervujeme 240 bajtů pro AVI + LIST hdrl + LIST movi hlavičku
+        self.f.write(b'\x00' * 240)
+        self.movi_start = self.f.tell()
+
+    def pridej_snimek(self, jpeg_bytes):
+        if len(jpeg_bytes) % 2 == 1:
+            jpeg_bytes += b'\x00'
+        velikost = len(jpeg_bytes)
+        offset = self.f.tell() - self.movi_start + 4
+        self.f.write(b'00dc' + struct.pack('<I', velikost))
+        self.f.write(jpeg_bytes)
+        self.indexy.append((offset, velikost))
+        self.pocet_snimku += 1
+
+    def zavri(self):
+        konec_movi = self.f.tell()
+        velikost_movi = konec_movi - self.movi_start + 4
+        # Zápis idx1 indexu na konec souboru
+        self.f.write(b'idx1' + struct.pack('<I', len(self.indexy) * 16))
+        for offset, velikost in self.indexy:
+            self.f.write(b'00dc' + struct.pack('<III', 0x10, offset, velikost))
+        konec_souboru = self.f.tell()
+
+        # Doplnění skutečných velikostí a rozměrů do začátku souboru
+        self.f.seek(0)
+        us_per_frame = int(1000000 / max(1, self.fps))
+        avih = struct.pack('<IIIIIIIIIIIIII',
+            us_per_frame, 1000000, 0, 0x10, self.pocet_snimku, 0, 1, 200000,
+            self.sirka, self.vyska, 0, 0, 0, 0)
+        strh = struct.pack('<4s4sIHHIIIIIIIIhhhh',
+            b'vids', b'MJPG', 0, 0, 0, 0, 1, self.fps, 0, self.pocet_snimku,
+            200000, 0, 0, 0, 0, self.sirka, self.vyska)
+        strf = struct.pack('<IIIHH4sIIIII',
+            40, self.sirka, self.vyska, 1, 24, b'MJPG', self.sirka * self.vyska * 3, 0, 0, 0, 0)
+
+        strl = b'LIST' + struct.pack('<I', 4 + 8 + len(strh) + 8 + len(strf)) + b'strl' + \
+               b'strh' + struct.pack('<I', len(strh)) + strh + \
+               b'strf' + struct.pack('<I', len(strf)) + strf
+        hdrl = b'LIST' + struct.pack('<I', 4 + 8 + len(avih) + len(strl)) + b'hdrl' + \
+               b'avih' + struct.pack('<I', len(avih)) + avih + strl
+        hlavicka = b'RIFF' + struct.pack('<I', konec_souboru - 8) + b'AVI ' + hdrl + \
+                   b'LIST' + struct.pack('<I', velikost_movi) + b'movi'
+        self.f.write(hlavicka.ljust(240, b'\x00'))
+        self.f.close()
+
 
 class DronKokpitLayout(FloatLayout):
     def __init__(self, **kwargs):
@@ -27,14 +88,17 @@ class DronKokpitLayout(FloatLayout):
         self.video_obraz = Image(allow_stretch=True, keep_ratio=True, size_hint=(1, 1))
         self.add_widget(self.video_obraz)
         
-        # Kompaktní panel v pravém horním rohu pro změnu IP adresy bez překompilování APK
-        panel_ip = BoxLayout(
-            orientation='horizontal',
+        # Pravý horní ovládací sloupec (IP adresa + Foto + Video)
+        pravy_panel = BoxLayout(
+            orientation='vertical',
             size_hint=(None, None),
-            size=(260, 38),
+            size=(260, 130),
             pos_hint={'right': 0.99, 'top': 0.99},
-            spacing=5
+            spacing=6
         )
+
+        # 1. Řádek: Změna IP
+        panel_ip = BoxLayout(orientation='horizontal', size_hint_y=None, height=38, spacing=5)
         self.ip_input = TextInput(
             text=self.ip_dronu,
             multiline=False,
@@ -52,12 +116,48 @@ class DronKokpitLayout(FloatLayout):
         btn_ulozit.bind(on_press=self.uloz_a_prepoj_ip)
         panel_ip.add_widget(self.ip_input)
         panel_ip.add_widget(btn_ulozit)
-        self.add_widget(panel_ip)
+
+        # 2. Řádek: Tlačítka FOTO a REC
+        panel_media = BoxLayout(orientation='horizontal', size_hint_y=None, height=44, spacing=6)
+        self.btn_foto = Button(
+            text="FOTO",
+            font_size='15sp',
+            bold=True,
+            background_color=(0.2, 0.6, 0.3, 0.85)
+        )
+        self.btn_foto.bind(on_press=self.vyfot_snimek)
+
+        self.btn_rec = Button(
+            text="REC VIDEO",
+            font_size='15sp',
+            bold=True,
+            background_color=(0.25, 0.25, 0.25, 0.85)
+        )
+        self.btn_rec.bind(on_press=self.prepni_nahravani)
+        panel_media.add_widget(self.btn_foto)
+        panel_media.add_widget(self.btn_rec)
+
+        # 3. Řádek: Stavová hláška (uloženo / nahrávám)
+        self.stav_media = Label(
+            text="",
+            size_hint_y=None,
+            height=28,
+            font_size='14sp',
+            color=(0.3, 1, 0.4, 1)
+        )
+
+        pravy_panel.add_widget(panel_ip)
+        pravy_panel.add_widget(panel_media)
+        pravy_panel.add_widget(self.stav_media)
+        self.add_widget(pravy_panel)
         
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.posledni_jpeg = None
+        self.aktualni_snimek_bytes = None
         self.bezi = True
         self.restart_videa = False
+        self.nahravac = None
+        self.zamek_zapisu = threading.Lock()
         
         self.jizda = 0.0
         self.zataceni = 0.0
@@ -76,6 +176,68 @@ class DronKokpitLayout(FloatLayout):
         Window.bind(on_joy_axis=self.pohyb_osy)
         Window.bind(on_joy_button_down=self.tlacitko_dolu)
         Window.bind(on_joy_button_up=self.tlacitko_nahoru)
+
+    def slozka_medii(self):
+        # Ukládá přímo do sdílené složky Pictures/ROV_Kokpit v tabletu
+        cesta = "/sdcard/Pictures/ROV_Kokpit"
+        try:
+            os.makedirs(cesta, exist_ok=True)
+            return cesta
+        except:
+            fallback = os.path.join(App.get_running_app().user_data_dir, "media")
+            os.makedirs(fallback, exist_ok=True)
+            return fallback
+
+    def zobraz_zpravu(self, text, barva=(0.3, 1, 0.4, 1)):
+        self.stav_media.text = text
+        self.stav_media.color = barva
+        Clock.unschedule(self.smaz_zpravu)
+        if not self.nahravac:
+            Clock.schedule_once(self.smaz_zpravu, 3.0)
+
+    def smaz_zpravu(self, dt):
+        if not self.nahravac:
+            self.stav_media.text = ""
+
+    def vyfot_snimek(self, instance):
+        if not self.aktualni_snimek_bytes:
+            self.zobraz_zpravu("Čekám na obraz z kamery...", (1, 0.4, 0.4, 1))
+            return
+        try:
+            cas = datetime.now().strftime("%Y%m%d_%H%M%S")
+            soubor = os.path.join(self.slozka_medii(), f"ROV_{cas}.jpg")
+            with open(soubor, "wb") as f:
+                f.write(self.aktualni_snimek_bytes)
+            self.zobraz_zpravu(f"Foto uloženo: ROV_{cas}.jpg")
+        except Exception as e:
+            self.zobraz_zpravu("Chyba ukládání fota!", (1, 0.3, 0.3, 1))
+
+    def prepni_nahravani(self, instance):
+        with self.zamek_zapisu:
+            if self.nahravac is None:
+                if not self.aktualni_snimek_bytes:
+                    self.zobraz_zpravu("Čekám na obraz z kamery...", (1, 0.4, 0.4, 1))
+                    return
+                try:
+                    cas = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    self.nazev_videa = f"ROV_{cas}.avi"
+                    soubor = os.path.join(self.slozka_medii(), self.nazev_videa)
+                    self.nahravac = JednoduchyMjpegAvi(soubor, 800, 600, 20)
+                    self.btn_rec.text = "STOP REC"
+                    self.btn_rec.background_color = (0.85, 0.15, 0.15, 0.95)
+                    self.stav_media.text = f"NAHRÁVÁM: {self.nazev_videa}"
+                    self.stav_media.color = (1, 0.3, 0.3, 1)
+                except:
+                    self.zobraz_zpravu("Chyba startu videa!", (1, 0.3, 0.3, 1))
+            else:
+                try:
+                    self.nahravac.zavri()
+                except:
+                    pass
+                self.nahravac = None
+                self.btn_rec.text = "REC VIDEO"
+                self.btn_rec.background_color = (0.25, 0.25, 0.25, 0.85)
+                self.zobraz_zpravu(f"Video uloženo: {self.nazev_videa}")
 
     def nacti_ip(self):
         try:
@@ -96,102 +258,3 @@ class DronKokpitLayout(FloatLayout):
             try:
                 with open(self.config_soubor, "w") as f:
                     json.dump({"ip": self.ip_dronu}, f)
-            except:
-                pass
-
-    def vlakno_videa(self):
-        while self.bezi:
-            try:
-                self.restart_videa = False
-                stream = urllib.request.urlopen(self.url_video, timeout=4)
-                bajt_data = b''
-                while self.bezi and not self.restart_videa:
-                    kus = stream.read(8192)
-                    if not kus:
-                        break
-                    bajt_data += kus
-                    konec = bajt_data.rfind(b'\xff\xd9')
-                    if konec != -1:
-                        start = bajt_data.rfind(b'\xff\xd8', 0, konec)
-                        if start != -1:
-                            self.posledni_jpeg = bajt_data[start:konec+2]
-                            bajt_data = bajt_data[konec+2:]
-                    if len(bajt_data) > 200000:
-                        bajt_data = b''
-            except:
-                time.sleep(0.5)
-
-    def aktualizuj_obrazovku(self, dt):
-        if self.posledni_jpeg:
-            data = io.BytesIO(self.posledni_jpeg)
-            self.posledni_jpeg = None
-            try:
-                im = CoreImage(data, ext="jpg")
-                self.video_obraz.texture = im.texture
-            except:
-                pass
-
-    def stisk_klavesy(self, window, key, *args):
-        if key == 27 and not self.ip_input.focus:
-            return True
-        return False
-
-    def pohyb_osy(self, window, stickid, axisid, value):
-        hodnota = round(value / 32768.0, 2)
-        if abs(hodnota) < 0.14:
-            hodnota = 0.0
-        if axisid == 1:
-            self.jizda = -hodnota
-        elif axisid == 0:
-            self.zataceni = hodnota
-        elif axisid == 3:
-            self.vertikal = -hodnota
-        elif axisid == 4:
-            self.btn_minus = hodnota > 0.2
-
-    def tlacitko_dolu(self, window, stickid, buttonid):
-        if buttonid == 0:
-            self.povel_kamera = -1
-        elif buttonid == 3:
-            self.povel_kamera = 1
-        elif buttonid == 1:
-            self.povel_reset = 1
-        elif buttonid == 2:
-            self.povel_prepnuti = 1
-        elif buttonid in (4, 6, 9):
-            self.btn_plus = True
-        elif buttonid in (7, 10):
-            self.btn_minus = True
-
-    def tlacitko_nahoru(self, window, stickid, buttonid):
-        if buttonid in (0, 3):
-            self.povel_kamera = 0
-        elif buttonid == 1:
-            self.povel_reset = 0
-        elif buttonid == 2:
-            self.povel_prepnuti = 0
-        elif buttonid in (4, 6, 9):
-            self.btn_plus = False
-        elif buttonid in (7, 10):
-            self.btn_minus = False
-
-    def odesli_povely_dronu(self, dt):
-        povel_led = 1 if self.btn_plus else (-1 if self.btn_minus else 0)
-        data_string = f"{self.jizda},{self.zataceni},{self.vertikal},{self.povel_kamera},{self.povel_reset},{self.povel_prepnuti},{povel_led}"
-        try:
-            self.sock.sendto(data_string.encode('utf-8'), (self.ip_dronu, PORT_UDP))
-            if self.povel_prepnuti == 1:
-                self.povel_prepnuti = 0
-        except:
-            pass
-
-class DronApp(App):
-    def build(self):
-        Window.clear_color = (0.05, 0.05, 0.05, 1)
-        return DronKokpitLayout()
-        
-    def on_stop(self):
-        self.root.bezi = False
-
-if __name__ == '__main__':
-    DronApp().run()
