@@ -39,7 +39,7 @@ jobs:
           echo "source.dir = ." >> buildozer.spec
           echo "source.include_exts = py,png,jpg,kv,atlas" >> buildozer.spec
           echo "version = 0.1" >> buildozer.spec
-          echo "requirements = python3==3.10.13,hostpython3==3.10.13,kivy==2.2.1" >> buildozer.spec
+          echo "requirements = python3==3.10.13,hostpython3==3.10.13,kivy" >> buildozer.spec
           echo "orientation = landscape" >> buildozer.spec
           echo "fullscreen = 1" >> buildozer.spec
           echo "android.permissions = INTERNET,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE" >> buildozer.spec
